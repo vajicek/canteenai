@@ -112,16 +112,12 @@ def scrape_menu(url):
 
         # Check if it's a category header
         cell1_lower = cell1.lower()
-
-        # Check if it's a category header - must be short and NOT an item description
-        # Items contain commas (ingredients), category headers typically don't
         is_category = False
-        if len(cell1) < 80 and "," not in cell1:  # Category headers are short and don't list ingredients
-            for cat_key, cat_val in categories.items():
-                if cat_key in cell1_lower:
-                    current_category = cat_val
-                    is_category = True
-                    break
+        for cat_key, cat_val in categories.items():
+            if cat_key in cell1_lower:
+                current_category = cat_val
+                is_category = True
+                break
 
         if is_category:
             # The price might be in cell2 (e.g., "39 Kč" for soups)
@@ -347,10 +343,10 @@ def scrape_pivokarlin(url):
         if not name_text or len(name_text) < 3:
             continue
 
-        # Extract allergens
-        allergen_match = re.search(r'\s+([\d,]+)\s*$', name_text)
+        # Extract allergens (with optional * prefix, e.g., "*1a,3,7,9,10,12")
+        allergen_match = re.search(r'\s+\*?([\d,a-z]+)\s*$', name_text)
         allergens = allergen_match.group(1) if allergen_match else ""
-        clean_name = re.sub(r'\s+[\d,]+\s*$', '', name_text)
+        clean_name = re.sub(r'\s+\*?[\d,a-z]+\s*$', '', name_text).strip()
 
         # Get price
         price_elem = menu_item.find('div', class_='item_price')
@@ -372,15 +368,9 @@ def score_items_with_ai(items):
     if not api_key:
         return score_items_heuristic(items)
 
-    # Create mapping from normalized names to original item names
-    name_mapping = {}
-    for item in items:
-        normalized = _strip_weight_prefix(item['name']).lower()
-        name_mapping[normalized] = item['name']
-
-    # Send normalized names to AI
     menu_text = "\n".join(
-        f"- {_strip_weight_prefix(item['name'])} [{item['category']}] (allergens: {item['allergens'] or 'unknown'})"
+        #f"- {item['name']} [{item['category']}] (allergens: {item['allergens'] or 'unknown'})"
+        f"- {item['name']}"
         for item in items
     )
 
@@ -394,6 +384,7 @@ Menu items from a Czech canteen:
 Return ONLY a JSON object, one entry per item name, like:
 {{"Item name": {{"score": 7, "positives": ["high protein", "lots of vegetables"], "negatives": ["high calorie", "heavy cream"]}}}}
 
+Preserve Item name from the input list in returned JSON. It must be identical to be able to look it up.
 Keep each positive/negative to 2-4 very short keywords/phrases.
 No markdown, no explanation, just the JSON object."""
 
@@ -418,8 +409,10 @@ No markdown, no explanation, just the JSON object."""
         scores = json.loads(text)
 
         # Handle both simple {name: int} and enriched {name: {score, positives, negatives}} forms
+        print(scores)
         for item in items:
-            entry = _match_score_entry(item["name"], scores, name_mapping)
+            print(item)
+            entry = scores.get(item["name"], {})
             if isinstance(entry, dict):
                 item["health_score"] = entry.get("score", 5)
                 item["positives"] = entry.get("positives", [])
@@ -433,39 +426,6 @@ No markdown, no explanation, just the JSON object."""
     except Exception as e:
         print(f"AI scoring failed, using heuristic: {e}")
         return score_items_heuristic(items)
-
-
-def _strip_weight_prefix(name):
-    """Remove a leading portion-size like '150g ' so AI keys match scraped names."""
-    return re.sub(r"^\d+\s*g\s*", "", name).strip()
-
-
-def _match_score_entry(item_name, scores, name_mapping):
-    """Find the AI score entry for an item and ensure name consistency with original."""
-    stripped = _strip_weight_prefix(item_name)
-    stripped_lower = stripped.lower()
-
-    # First try exact match
-    for key, value in scores.items():
-        key_lower = key.lower()
-        if key_lower == stripped_lower or key == stripped:
-            return value
-
-    # Try normalized matching
-    for key, value in scores.items():
-        key_normalized = _strip_weight_prefix(key).lower()
-        if key_normalized == stripped_lower:
-            return value
-
-    # Try fuzzy matching with whitespace/punctuation normalization
-    norm_stripped = "".join(ch for ch in stripped_lower if ch.isalnum() or ch.isspace())
-    for key, value in scores.items():
-        key_lower = _strip_weight_prefix(key).lower()
-        norm_key = "".join(ch for ch in key_lower if ch.isalnum() or ch.isspace())
-        if "".join(norm_key.split()) == "".join(norm_stripped.split()):
-            return value
-
-    return {}
 
 
 def _score_with_openai(prompt, api_key):
@@ -553,6 +513,7 @@ def api_menu():
             print(f"Failed to scrape {canteen['name']}: {e}")
 
     all_items = score_items_with_ai(all_items)
+    print(all_items)
     all_items.sort(key=lambda x: x["health_score"], reverse=True)
     return jsonify({"ok": True, "items": all_items})
 
