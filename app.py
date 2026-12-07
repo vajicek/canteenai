@@ -1,6 +1,8 @@
 import os
 import json
 import re
+import sys
+import argparse
 import requests
 from bs4 import BeautifulSoup
 from flask import Flask, render_template, jsonify
@@ -485,16 +487,16 @@ def score_items_heuristic(items):
     return items
 
 
-@app.route("/")
-def index():
-    return render_template("index.html")
-
-
-@app.route("/api/menu")
-def api_menu():
+def run_scrapers(canteen_ids=None, skip_scoring=False):
+    """Run scrapers for specified canteens and return all items."""
     all_items = []
     seen = set()
+    
     for canteen in CANTEENS:
+        # Skip if specific canteens were requested and this isn't one
+        if canteen_ids and canteen["id"] not in canteen_ids:
+            continue
+            
         try:
             if canteen.get("scraper") == "rustonka":
                 items = scrape_rustonka(canteen["url"])
@@ -502,6 +504,7 @@ def api_menu():
                 items = scrape_pivokarlin(canteen["url"])
             else:
                 items = scrape_menu(canteen["url"])
+            
             for item in items:
                 key = item["name"].lower()
                 if key in seen:
@@ -510,13 +513,145 @@ def api_menu():
                 item["canteen"] = canteen["name"]
                 all_items.append(item)
         except Exception as e:
-            print(f"Failed to scrape {canteen['name']}: {e}")
-
-    all_items = score_items_with_ai(all_items)
-    print(all_items)
+            print(f"Failed to scrape {canteen['name']}: {e}", file=sys.stderr)
+    
+    if not skip_scoring:
+        all_items = score_items_with_ai(all_items)
+    else:
+        all_items = score_items_heuristic(all_items)
+    
     all_items.sort(key=lambda x: x["health_score"], reverse=True)
-    return jsonify({"ok": True, "items": all_items})
+    return all_items
+
+
+def output_json(items):
+    """Output items as JSON to stdout."""
+    output = {
+        "timestamp": datetime.now().isoformat(),
+        "total_items": len(items),
+        "items": items
+    }
+    print(json.dumps(output, indent=2, ensure_ascii=False))
+
+
+def output_csv(items):
+    """Output items as CSV to stdout."""
+    import csv
+    
+    if not items:
+        print("No items found", file=sys.stderr)
+        return
+    
+    fieldnames = ["canteen", "name", "category", "price", "allergens", "health_score"]
+    writer = csv.DictWriter(sys.stdout, fieldnames=fieldnames, extrasaction='ignore')
+    writer.writeheader()
+    for item in items:
+        writer.writerow(item)
+
+
+def output_text(items):
+    """Output items as human-readable text to stdout."""
+    if not items:
+        print("No items found")
+        return
+    
+    print(f"\nMenu for {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print("=" * 80)
+    
+    # Group by canteen
+    by_canteen = {}
+    for item in items:
+        canteen = item.get("canteen", "Unknown")
+        if canteen not in by_canteen:
+            by_canteen[canteen] = []
+        by_canteen[canteen].append(item)
+    
+    for canteen, canteen_items in by_canteen.items():
+        print(f"\n{canteen}:")
+        print("-" * 80)
+        for item in canteen_items:
+            score = item.get("health_score", "?")
+            price = item.get("price", "N/A")
+            allergens = item.get("allergens", "-")
+            allergens_str = f" [Allergens: {allergens}]" if allergens else ""
+            print(f"  [{score}/10] {item['name']} ({price}){allergens_str}")
+    
+    print("\n" + "=" * 80)
+    print(f"Total items: {len(items)}")
+
+
+def cli_scrape():
+    """Main CLI entry point for scraping."""
+    parser = argparse.ArgumentParser(
+        description="Run canteen menu scrapers",
+        prog="app.py"
+    )
+    parser.add_argument(
+        "--scrape",
+        action="store_true",
+        help="Run scrapers and exit (don't start web server)"
+    )
+    parser.add_argument(
+        "--format",
+        choices=["json", "csv", "text"],
+        default="json",
+        help="Output format (default: json)"
+    )
+    parser.add_argument(
+        "--canteen",
+        help="Specific canteen ID to scrape (e.g., 'pivokarlin', 'rustonka'). If not specified, scrapes all."
+    )
+    parser.add_argument(
+        "--no-score",
+        action="store_true",
+        help="Skip AI scoring for faster results (use heuristic scoring only)"
+    )
+    parser.add_argument(
+        "-v", "--verbose",
+        action="store_true",
+        help="Verbose output"
+    )
+    
+    args = parser.parse_args()
+    
+    # If no --scrape flag, start Flask normally
+    if not args.scrape:
+        return False
+    
+    # CLI mode: run scrapers
+    if args.verbose:
+        print(f"Scraping canteens...", file=sys.stderr)
+    
+    canteen_ids = [args.canteen] if args.canteen else None
+    items = run_scrapers(canteen_ids=canteen_ids, skip_scoring=args.no_score)
+    
+    # Output in requested format
+    if args.format == "json":
+        output_json(items)
+    elif args.format == "csv":
+        output_csv(items)
+    else:  # text
+        output_text(items)
+    
+    return True
+
+
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/api/menu")
+def api_menu():
+    items = run_scrapers(skip_scoring=False)
+    return jsonify({"ok": True, "items": items})
 
 
 if __name__ == "__main__":
+    # Check if CLI scraping mode is requested
+    if cli_scrape():
+        sys.exit(0)
+    
+    # Otherwise start Flask web server
     app.run(debug=True, port=5000)
