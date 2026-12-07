@@ -309,19 +309,19 @@ def scrape_pivokarlin(url):
     # The div should have format: "DD.MĚSÍC ROKDay name" followed by menu items
     today_div = None
     all_divs = menu_elem.find_all('div', class_='vc_column-inner')
-    
+
     for div in all_divs:
         # Get first nectar_food_menu_item to check if this div has items
         first_item = div.find('div', class_='nectar_food_menu_item')
         if not first_item:
             continue
-        
+
         # Get the text at the start of the div
         text = div.get_text(strip=True)
-        
+
         # Check if this div starts with a date pattern and contains today's day name
         # Pattern should be like "16.ZÁŘÍ2026Středa..."
-        if today_name in text and any(month in text for month in ['ZÁŘÍ', 'ŘÍJEN', 'LISTOPAD', 'BŘEZ', 'DUBEN', 'KVĚTEN', 'June', 'ČERV']):
+        if today_name in text and any(month in text for month in ['LEDEN', 'ÚNOR', 'BŘEZ', 'DUBEN', 'KVĚTEN', 'ČERV', 'ZÁŘÍ', 'ŘÍJEN', 'LISTOPAD', 'PROSINEC']):
             # Make sure it's not the big header div (which would have way more items/text before the items)
             items_in_div = div.find_all('div', class_='nectar_food_menu_item')
             if len(items_in_div) <= 15:  # Lunch menu should have around 9 items
@@ -340,7 +340,7 @@ def scrape_pivokarlin(url):
         name_elem = menu_item.find('div', class_='item_name')
         if not name_elem:
             continue
-        
+
         name_text = name_elem.get_text(strip=True)
         if not name_text or len(name_text) < 3:
             continue
@@ -491,12 +491,12 @@ def run_scrapers(canteen_ids=None, skip_scoring=False):
     """Run scrapers for specified canteens and return all items."""
     all_items = []
     seen = set()
-    
+
     for canteen in CANTEENS:
         # Skip if specific canteens were requested and this isn't one
         if canteen_ids and canteen["id"] not in canteen_ids:
             continue
-            
+
         try:
             if canteen.get("scraper") == "rustonka":
                 items = scrape_rustonka(canteen["url"])
@@ -504,7 +504,7 @@ def run_scrapers(canteen_ids=None, skip_scoring=False):
                 items = scrape_pivokarlin(canteen["url"])
             else:
                 items = scrape_menu(canteen["url"])
-            
+
             for item in items:
                 key = item["name"].lower()
                 if key in seen:
@@ -514,12 +514,12 @@ def run_scrapers(canteen_ids=None, skip_scoring=False):
                 all_items.append(item)
         except Exception as e:
             print(f"Failed to scrape {canteen['name']}: {e}", file=sys.stderr)
-    
+
     if not skip_scoring:
         all_items = score_items_with_ai(all_items)
     else:
         all_items = score_items_heuristic(all_items)
-    
+
     all_items.sort(key=lambda x: x["health_score"], reverse=True)
     return all_items
 
@@ -537,11 +537,11 @@ def output_json(items):
 def output_csv(items):
     """Output items as CSV to stdout."""
     import csv
-    
+
     if not items:
         print("No items found", file=sys.stderr)
         return
-    
+
     fieldnames = ["canteen", "name", "category", "price", "allergens", "health_score"]
     writer = csv.DictWriter(sys.stdout, fieldnames=fieldnames, extrasaction='ignore')
     writer.writeheader()
@@ -554,10 +554,10 @@ def output_text(items):
     if not items:
         print("No items found")
         return
-    
+
     print(f"\nMenu for {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print("=" * 80)
-    
+
     # Group by canteen
     by_canteen = {}
     for item in items:
@@ -565,7 +565,7 @@ def output_text(items):
         if canteen not in by_canteen:
             by_canteen[canteen] = []
         by_canteen[canteen].append(item)
-    
+
     for canteen, canteen_items in by_canteen.items():
         print(f"\n{canteen}:")
         print("-" * 80)
@@ -575,7 +575,7 @@ def output_text(items):
             allergens = item.get("allergens", "-")
             allergens_str = f" [Allergens: {allergens}]" if allergens else ""
             print(f"  [{score}/10] {item['name']} ({price}){allergens_str}")
-    
+
     print("\n" + "=" * 80)
     print(f"Total items: {len(items)}")
 
@@ -611,20 +611,20 @@ def cli_scrape():
         action="store_true",
         help="Verbose output"
     )
-    
+
     args = parser.parse_args()
-    
+
     # If no --scrape flag, start Flask normally
     if not args.scrape:
         return False
-    
+
     # CLI mode: run scrapers
     if args.verbose:
         print(f"Scraping canteens...", file=sys.stderr)
-    
+
     canteen_ids = [args.canteen] if args.canteen else None
     items = run_scrapers(canteen_ids=canteen_ids, skip_scoring=args.no_score)
-    
+
     # Output in requested format
     if args.format == "json":
         output_json(items)
@@ -632,7 +632,7 @@ def cli_scrape():
         output_csv(items)
     else:  # text
         output_text(items)
-    
+
     return True
 
 
@@ -652,6 +652,6 @@ if __name__ == "__main__":
     # Check if CLI scraping mode is requested
     if cli_scrape():
         sys.exit(0)
-    
+
     # Otherwise start Flask web server
     app.run(debug=True, port=5000)
